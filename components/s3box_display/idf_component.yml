@@ -1,0 +1,9 @@
+version: "0.1.0"
+description: "Standalone display driver for the original ESP32-S3-BOX"
+license: "Apache-2.0"
+dependencies:
+  idf: ">=5.2"
+  espressif/esp_lcd_ili9341: "^2.0.0"
+  espressif/esp_lcd_touch_tt21100: "^1.2.0"
+  espressif/esp_lvgl_port: "^2.4.0"
+  lvgl/lvgl: "^9.2.0"

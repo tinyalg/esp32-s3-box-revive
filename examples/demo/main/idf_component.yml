@@ -1,0 +1,8 @@
+dependencies:
+  idf: ">=5.3"
+  s3box_display:
+    override_path: "../../../components/s3box_display"
+  s3box_audio:
+    override_path: "../../../components/s3box_audio"
+  s3box_imu:
+    override_path: "../../../components/s3box_imu"
