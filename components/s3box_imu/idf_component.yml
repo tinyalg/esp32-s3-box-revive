@@ -1,5 +1,9 @@
 version: "0.1.0"
-description: "Standalone 6-axis IMU driver for the original ESP32-S3-BOX"
+description: "Auto-detecting 6-axis IMU (ICM-42607-P / ICM-42670-P / MPU-6050) driver for the original ESP32-S3-BOX"
 license: "Apache-2.0"
+targets:
+  - esp32s3
+url: "https://github.com/tinyalg/esp32-s3-box-revive"
+repository: "https://github.com/tinyalg/esp32-s3-box-revive.git"
 dependencies:
   idf: ">=5.2"

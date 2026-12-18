@@ -1,6 +1,10 @@
 version: "0.1.0"
-description: "Standalone audio driver for the original ESP32-S3-BOX"
+description: "Full-duplex ES8311 speaker and ES7210 dual-microphone driver with Hardware Mute recovery for the original ESP32-S3-BOX"
 license: "Apache-2.0"
+targets:
+  - esp32s3
+url: "https://github.com/tinyalg/esp32-s3-box-revive"
+repository: "https://github.com/tinyalg/esp32-s3-box-revive.git"
 dependencies:
   idf: ">=5.3"
   espressif/esp_codec_dev: "^1.5.0"
