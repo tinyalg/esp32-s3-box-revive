@@ -4,5 +4,7 @@ sdkconfig.old
 build/
 managed_components/
 
+components/*/LICENSE
+
 .clangd
 .vscode/

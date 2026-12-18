@@ -1,0 +1,101 @@
+name: Publish ESP Component Registry
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run dry-run check without publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  esp-verify:
+    name: ESP Component Pack & Verify
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+
+      - name: Install idf-component-manager (compote)
+        run: pip install --upgrade idf-component-manager pyyaml
+
+      - name: Pack components and examples
+        run: |
+          rm -rf dist
+          mkdir -p dist
+          for comp in s3box_display s3box_audio s3box_imu; do
+            cp -f LICENSE "components/${comp}/LICENSE"
+            compote component pack \
+              --name "${comp}" \
+              --project-dir "components/${comp}" \
+              --dest-dir "$PWD/dist"
+          done
+
+      - name: Verify versions and packed archives
+        env:
+          EXPECTED_TAG: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          python3 scripts/verify_esp_package.py \
+            --dist-dir dist \
+            --expected-tag "$EXPECTED_TAG"
+
+      - name: Upload verified archives as artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: esp-verified-archives
+          path: dist/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  esp-publish:
+    name: Publish to ESP Component Registry
+    needs: esp-verify
+    if: ${{ github.event_name == 'workflow_dispatch' || !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: esp-registry
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - name: Copy root LICENSE into component directories
+        run: |
+          for comp in s3box_display s3box_audio s3box_imu; do
+            cp -f LICENSE "components/${comp}/LICENSE"
+          done
+
+      - name: Dry run upload
+        if: ${{ github.event_name != 'release' && inputs.dry_run != false }}
+        uses: espressif/upload-components-ci-action@v2
+        with:
+          namespace: "tinyalg"
+          components: "s3box_display:components/s3box_display;s3box_audio:components/s3box_audio;s3box_imu:components/s3box_imu"
+          dry_run: "true"
+
+      - name: Publish to ESP Component Registry
+        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false) }}
+        uses: espressif/upload-components-ci-action@v2
+        with:
+          namespace: "tinyalg"
+          components: "s3box_display:components/s3box_display;s3box_audio:components/s3box_audio;s3box_imu:components/s3box_imu"
+          dry_run: "false"
