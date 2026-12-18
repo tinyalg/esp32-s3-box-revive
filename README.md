@@ -1,5 +1,9 @@
 # esp32-s3-box-revive
 
+[![Release](https://img.shields.io/github/v/release/tinyalg/esp32-s3-box-revive?label=release&style=plastic)](https://github.com/tinyalg/esp32-s3-box-revive/releases/latest)
+[![Release Date](https://img.shields.io/github/release-date/tinyalg/esp32-s3-box-revive?style=plastic)](https://github.com/tinyalg/esp32-s3-box-revive/releases/latest)
+[![License](https://img.shields.io/github/license/tinyalg/esp32-s3-box-revive?style=plastic)](https://github.com/tinyalg/esp32-s3-box-revive/blob/main/LICENSE)
+
 Modular **ESP-IDF v5.x + LVGL 9** components for the **original Espressif ESP32-S3-BOX** — built as an alternative to the deprecated official `espressif/esp-box` BSP.
 
 > **Target Hardware:** Original **ESP32-S3-BOX** (16 MB QIO Flash / 8 MB OPI PSRAM, `ILI9342C` LCD, `TT21100` touch, `ES8311` + `ES7210` audio, `ICM-42607-P` IMU).
@@ -78,6 +82,7 @@ dependencies:
     version: "main"
 ```
 </details>
+
 ### 2. Board Configuration (`sdkconfig.defaults`)
 
 Ensure your project enables the original ESP32-S3-BOX's 16 MB QIO Flash and 8 MB Octal PSRAM:
