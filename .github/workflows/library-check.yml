@@ -1,0 +1,50 @@
+name: Library Check
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  esp-component-pack:
+    name: ESP Component Pack Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+
+      - name: Install idf-component-manager (compote)
+        run: pip install --upgrade idf-component-manager pyyaml
+
+      - name: Pack components and examples
+        run: |
+          rm -rf /tmp/esp-pkg
+          mkdir -p /tmp/esp-pkg
+          for comp in s3box_display s3box_audio s3box_imu; do
+            cp -f LICENSE "components/${comp}/LICENSE"
+            compote component pack \
+              --name "${comp}" \
+              --project-dir "components/${comp}" \
+              --dest-dir /tmp/esp-pkg
+          done
+
+      - name: Verify versions and packed archives
+        env:
+          EXPECTED_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          python3 scripts/verify_esp_package.py \
+            --dist-dir /tmp/esp-pkg \
+            --expected-tag "$EXPECTED_TAG"
