@@ -5,50 +5,49 @@
 
 /**
  * @file s3box_display.c
- * @brief Hardware bring-up for the original ESP32-S3-BOX display, touch, home key, and backlight.
+ * @brief Display, touch, Home button, and backlight driver implementation for the
+ *        original ESP32-S3-BOX.
  *
- * ============================================================================
- * HARDWARE NOTES & VERIFIED FINDINGS (Original ESP32-S3-BOX, 16MB Flash / 8MB OPI PSRAM)
- * ============================================================================
- * 1. ILI9342C Custom Vendor Initialization:
- *    The original ESP32-S3-BOX uses an Ilitek ILI9342C (native 320x240 landscape) controller.
- *    Passing `s_ili9342c_init_cmds` (unlocking `0xC8: FF 93 42`, configuring VCOM/power, and
- *    setting 240 gate lines) via `ili9341_vendor_config_t` is mandatory to start its charge pump.
+ * Hardware and implementation notes (Original ESP32-S3-BOX, 16 MB Flash / 8 MB OPI PSRAM):
  *
- * 2. Reset Pin (`GPIO 48`) Polarity — Original BOX vs. BOX-3 trap:
- *    - `ESP32-S3-BOX-3` has an external MOSFET inverter on `GPIO 48` (Active-HIGH reset).
- *    - Hardware SPI probing (`RDDID 0x04`) on the **original ESP32-S3-BOX** proved `GPIO 48`
- *      is a **standard Active-LOW reset** (panel runs when `GPIO 48 = HIGH`).
+ * 1. ILI9342C vendor initialization:
+ *    The original ESP32-S3-BOX uses an Ilitek ILI9342C (320x240 landscape) controller.
+ *    It requires `s_ili9342c_init_cmds` (extended command unlock `0xC8: FF 93 42`,
+ *    power/VCOM configuration, and 240-line gate drive) via `ili9341_vendor_config_t`
+ *    to enable the internal charge pump.
  *
- * 3. Shared Reset Line (`GPIO 48`) between LCD and Touch (`TT21100`):
- *    `GPIO 48` resets both ILI9342C and TT21100 simultaneously. `TT21100` MUST be configured
- *    with `.rst_gpio_num = GPIO_NUM_NC` so touch init never re-pulses `GPIO 48`.
+ * 2. Reset pin (`GPIO 48`) polarity:
+ *    Unlike `ESP32-S3-BOX-3` (which adds an external MOSFET inverter for active-high
+ *    reset), the original ESP32-S3-BOX wires `GPIO 48` as an active-low reset (the
+ *    panel runs when `GPIO 48` is high).
  *
- * 4. Color Inversion, BGR Order, Endianness, and Zero-Overhead 180-Degree Rotation:
- *    - `esp_lcd_panel_invert_color(panel, false)` yields true colors, subpixel order is
- *      `LCD_RGB_ELEMENT_ORDER_BGR`, and `.flags.swap_bytes = true` handles SPI big-endian RGB565.
- *    - Because ILI9342C has an exact 320x240 GRAM matrix, flipping `MADCTL` `MX`/`MY` via
- *      `esp_lcd_panel_mirror(panel, !upside_down, !upside_down)` paired with flipping TT21100
- *      `mirror_x = !upside_down, mirror_y = upside_down` achieves instant 180-degree rotation
- *      in hardware without software buffer rotation or coordinate offset shifts.
+ * 3. Shared reset line (`GPIO 48`) between LCD and touch (`TT21100`):
+ *    `GPIO 48` resets both ILI9342C and TT21100 at the same time. Configure `TT21100`
+ *    with `.rst_gpio_num = GPIO_NUM_NC` so touch initialization does not reset the LCD.
  *
- * 5. TT21100 Polling & Red Circle Capacitive Home Button:
- *    - `.int_gpio_num = GPIO_NUM_NC` avoids level-triggered `INT` (`GPIO 3`) lockups.
- *    - The red circle below the screen is wired to TT21100 Button 0. An LVGL timer reads
- *      cached button state via `esp_lcd_touch_get_button_state()` thread-safely.
+ * 4. Color format and hardware 180-degree rotation:
+ *    - `esp_lcd_panel_invert_color(panel, false)` and `LCD_RGB_ELEMENT_ORDER_BGR` match
+ *      the panel color mapping, while `.flags.swap_bytes = true` converts little-endian
+ *      RGB565 data for SPI transmission.
+ *    - Because the ILI9342C GRAM matches the 320x240 display size, toggling `MADCTL`
+ *      `MX`/`MY` via `esp_lcd_panel_mirror()` together with TT21100 axis mirroring
+ *      rotates the screen and touch input by 180 degrees in hardware.
  *
- * 6. Muted Warm-Reset I2C0 Interaction with ES7210 & Automatic Touch Hot-Attach:
- *    - Once `ES7210` (dual-mic ADC on shared `I2C0`) has been active, its external `VMID` /
- *      `MICBIAS` decoupling capacitors hold charge. If the user engages Hardware Mute
- *      (`MUTE_PWR` cut, red LED ON) and presses Reset, `ES7210` can disturb `I2C0` while
- *      `I2S0 MCLK` is stopped—until `s3box_audio_init()` starts `I2S0 MCLK` (or Mute is
- *      released), at which point `I2C0` immediately operates normally.
- *    - Best practice when using both audio and display: call `s3box_audio_init(NULL)` FIRST
- *      so `I2S0 MCLK` stabilizes `I2C0` before `TT21100` resets and initializes.
- *    - Defense-in-depth: if `TT21100` (`0x24`) does not ACK during `s3box_display_init*()`,
- *      `tt21100_hot_attach_task` quietly probes `0x24` every 250 ms (without red error spam)
- *      and dynamically registers touch + Home button with LVGL the instant `0x24` responds.
- * ============================================================================
+ * 5. TT21100 polling and capacitive Home button:
+ *    - Setting `.int_gpio_num = GPIO_NUM_NC` uses LVGL timer polling and avoids
+ *      level-triggered interrupt latching on `GPIO 3`.
+ *    - The front red-circle Home button connects to TT21100 button channel 0. An LVGL
+ *      timer reads the cached state via `esp_lcd_touch_get_button_state()` without
+ *      issuing separate I2C reads.
+ *
+ * 6. Warm reset with Hardware Mute active (`I2C0` stabilization):
+ *    - When Hardware Mute cuts `ES7210` power (`MUTE_PWR`) after `ES7210` was active,
+ *      residual charge on `ES7210` decoupling capacitors can affect `I2C0` while
+ *      `I2S0 MCLK` is stopped. Starting `I2S0 MCLK` via `s3box_audio_init(NULL)`
+ *      before initializing `s3box_display` stabilizes `I2C0`.
+ *    - As a fallback, if `TT21100` (`0x24`) does not respond during boot,
+ *      `tt21100_hot_attach_task` polls `0x24` every 250 ms and registers touch and
+ *      Home button input with LVGL once the controller responds.
  */
 
 #include "s3box_display.h"
@@ -74,7 +73,7 @@
 static const char *TAG = "s3box_display";
 
 /* --------------------------------------------------------------------------
- * Pin & Peripheral Definitions (Original ESP32-S3-BOX)
+ * Pin and peripheral definitions (Original ESP32-S3-BOX)
  * -------------------------------------------------------------------------- */
 
 /* LCD SPI interface (ILI9342C) */
@@ -84,28 +83,28 @@ static const char *TAG = "s3box_display";
 #define BOX_LCD_PIN_MOSI          GPIO_NUM_6
 #define BOX_LCD_PIN_DC            GPIO_NUM_4
 #define BOX_LCD_PIN_CS            GPIO_NUM_5
-#define BOX_LCD_PIN_RST           GPIO_NUM_48       /* Shared Active-LOW reset (LCD + TT21100) */
-#define BOX_LCD_DRAW_BUF_LINES    40                /* DMA bounce buffer height (320x40x2 = 25.6 KB) */
+#define BOX_LCD_PIN_RST           GPIO_NUM_48       /* Shared active-low reset (LCD + TT21100) */
+#define BOX_LCD_DRAW_BUF_LINES    40                /* DMA buffer height (320 * 40 * 2 = 25.6 KB) */
 
 /* Backlight PWM (LEDC) */
-#define BOX_BL_PIN                GPIO_NUM_45       /* Active-HIGH backlight on original BOX */
-#define BOX_BL_LEDC_MODE          LEDC_LOW_SPEED_MODE /* ESP32-S3 supports Low-Speed LEDC mode only */
+#define BOX_BL_PIN                GPIO_NUM_45       /* Active-high backlight control */
+#define BOX_BL_LEDC_MODE          LEDC_LOW_SPEED_MODE /* ESP32-S3 supports low-speed LEDC mode */
 #define BOX_BL_LEDC_TIMER         LEDC_TIMER_0
 #define BOX_BL_LEDC_CHANNEL       LEDC_CHANNEL_0
-#define BOX_BL_LEDC_FREQ_HZ       5000              /* 5 kHz avoids visible flicker and coil whine */
+#define BOX_BL_LEDC_FREQ_HZ       5000              /* 5 kHz PWM frequency */
 #define BOX_BL_LEDC_DUTY_RES      LEDC_TIMER_10_BIT /* 0..1023 duty range */
 #define BOX_BL_MAX_DUTY           ((1U << BOX_BL_LEDC_DUTY_RES) - 1U)
 
-/* Shared I2C0 Bus & Touch Controller (TT21100 at 0x24) */
+/* Shared I2C0 bus and touch controller (TT21100 at 0x24) */
 #define BOX_I2C_PORT              I2C_NUM_0
 #define BOX_I2C_PIN_SDA           GPIO_NUM_8
 #define BOX_I2C_PIN_SCL           GPIO_NUM_18
 #define BOX_TOUCH_I2C_ADDR        ESP_LCD_TOUCH_IO_I2C_TT21100_ADDRESS /* 0x24 */
-#define BOX_TOUCH_I2C_CLK_HZ      (100 * 1000)      /* 100 kHz standard clock for TT21100 stability */
-#define BOX_HOME_BTN_POLL_MS      30                /* Match LVGL input polling cadence */
+#define BOX_TOUCH_I2C_CLK_HZ      (100 * 1000)      /* 100 kHz I2C clock */
+#define BOX_HOME_BTN_POLL_MS      30                /* Matches LVGL input polling period */
 #define BOX_TOUCH_HOTPLUG_POLL_MS 250
 
-/* LVGL port task stack size (LVGL 9 software renderer requires >= 8 KB) */
+/* LVGL port task stack size (LVGL 9 software renderer uses at least 8 KB) */
 #define BOX_LVGL_TASK_STACK       8192
 
 /* Module state handles */
@@ -122,15 +121,15 @@ static void                   *s_home_btn_user_ctx = NULL;
 static volatile bool           s_home_btn_pressed  = false;
 
 /* --------------------------------------------------------------------------
- * ILI9342C Custom Initialization Register Table
+ * ILI9342C initialization command table
  * --------------------------------------------------------------------------
- * Note: Overwriting commands 0x36 (MADCTL) and 0x3A (COLMOD) triggers benign
- * warning logs from `esp_lcd_ili9341` confirming this table took effect.
+ * Overwriting commands 0x36 (MADCTL) and 0x3A (COLMOD) causes `esp_lcd_ili9341`
+ * to log an informational warning indicating that external commands were applied.
  */
 static const ili9341_lcd_init_cmd_t s_ili9342c_init_cmds[] = {
     /* Unlock ILI9342C extended command set */
     {0xC8, (uint8_t []){0xFF, 0x93, 0x42}, 3, 0},
-    /* Power Control 1 & 2 (GVDD / step-up factor) */
+    /* Power Control 1 and 2 (GVDD and step-up factor) */
     {0xC0, (uint8_t []){0x12, 0x12}, 2, 0},
     {0xC1, (uint8_t []){0x03}, 1, 0},
     /* VCOM Control 1 */
@@ -147,24 +146,24 @@ static const ili9341_lcd_init_cmd_t s_ili9342c_init_cmds[] = {
     {0x36, (uint8_t []){0xC8}, 1, 0},
     /* Pixel Format Set: 16 bits/pixel (RGB565) */
     {0x3A, (uint8_t []){0x55}, 1, 0},
-    /* Positive & Negative Gamma Correction */
+    /* Positive and Negative Gamma Correction */
     {0xE0, (uint8_t []){0x00, 0x0C, 0x11, 0x04, 0x11, 0x08, 0x37, 0x89,
                         0x4C, 0x06, 0x0C, 0x0A, 0x2E, 0x34, 0x0F}, 15, 0},
     {0xE1, (uint8_t []){0x00, 0x0B, 0x11, 0x05, 0x13, 0x09, 0x33, 0x67,
                         0x48, 0x07, 0x0E, 0x0B, 0x2E, 0x33, 0x0F}, 15, 0},
-    /* Exit Sleep Mode and wait 120 ms for internal charge pumps to stabilize */
+    /* Exit Sleep Mode and wait 120 ms for charge pump stabilization */
     {0x11, NULL, 0, 120},
     /* Turn Display ON */
     {0x29, NULL, 0, 20},
 };
 
 /* --------------------------------------------------------------------------
- * Internal Helpers
+ * Internal helpers
  * -------------------------------------------------------------------------- */
 
 /**
- * @brief If an I2C0 slave was interrupted mid-byte across MCU reset and holds SDA low,
- *        clock up to 9 SCL pulses + STOP condition before creating the I2C0 master bus.
+ * @brief Releases `I2C0` SDA if a slave device held it low across an MCU reset
+ *        by sending up to 9 SCL clock pulses followed by a STOP condition.
  */
 static void i2c0_bus_unstick_if_needed(void)
 {
@@ -212,10 +211,10 @@ static void i2c0_bus_unstick_if_needed(void)
 }
 
 /**
- * @brief LVGL timer callback that inspects TT21100 Button 0 cached state.
+ * @brief LVGL timer callback that checks the cached TT21100 button 0 state.
  *
- * Runs inside the LVGL task right alongside `esp_lvgl_port`'s touch indev reader,
- * avoiding duplicate I2C reads and guaranteeing thread-safe LVGL widget access.
+ * Runs on the LVGL task alongside `esp_lvgl_port` touch polling to avoid
+ * duplicate I2C reads and allow direct LVGL API access in the user callback.
  */
 static void home_button_poll_timer_cb(lv_timer_t *timer)
 {
@@ -227,7 +226,7 @@ static void home_button_poll_timer_cb(lv_timer_t *timer)
     uint8_t raw_state = 0;
     bool pressed = false;
 
-    /* Returns ESP_OK once at least one button report (0x03) has been received */
+    /* Returns ESP_OK after at least one button report (0x03) is received */
     if (esp_lcd_touch_get_button_state(s_tp_handle, 0, &raw_state) == ESP_OK) {
         pressed = (raw_state != 0);
     }
@@ -242,7 +241,7 @@ static void home_button_poll_timer_cb(lv_timer_t *timer)
 }
 
 /**
- * @brief Configure LEDC PWM on GPIO 45 with initial duty = 0 (backlight off).
+ * @brief Configures LEDC PWM on GPIO 45 with initial duty set to 0.
  */
 static esp_err_t backlight_pwm_init(void)
 {
@@ -261,7 +260,7 @@ static esp_err_t backlight_pwm_init(void)
         .channel    = BOX_BL_LEDC_CHANNEL,
         .intr_type  = LEDC_INTR_DISABLE,
         .timer_sel  = BOX_BL_LEDC_TIMER,
-        .duty       = 0, /* Keep screen dark until UI is rendered */
+        .duty       = 0, /* Keep backlight off until the initial UI frame is ready */
         .hpoint     = 0,
     };
     ESP_RETURN_ON_ERROR(ledc_channel_config(&ch_cfg), TAG, "LEDC channel init failed");
@@ -271,8 +270,8 @@ static esp_err_t backlight_pwm_init(void)
 }
 
 /**
- * @brief Quietly probe TT21100 (`0x24`) and, if responsive, initialize the driver
- *        and bind both touch XY and capacitive Home button polling to LVGL.
+ * @brief Probes TT21100 (`0x24`) and, if responsive, initializes the touch driver
+ *        and registers touch and Home button input with LVGL.
  */
 static esp_err_t touch_tt21100_try_attach(void)
 {
@@ -280,7 +279,7 @@ static esp_err_t touch_tt21100_try_attach(void)
         return ESP_OK;
     }
 
-    /* Probe 0x24 first so we never spam error logs or leak panel_io handles on NACK */
+    /* Probe 0x24 before allocating the panel IO handle */
     esp_err_t probe_err = i2c_master_probe(s_i2c_bus, BOX_TOUCH_I2C_ADDR, 50);
     if (probe_err != ESP_OK) {
         return probe_err;
@@ -297,8 +296,8 @@ static esp_err_t touch_tt21100_try_attach(void)
     const esp_lcd_touch_config_t tp_cfg = {
         .x_max        = S3BOX_LCD_H_RES,
         .y_max        = S3BOX_LCD_V_RES,
-        .rst_gpio_num = GPIO_NUM_NC, /* Shared GPIO 48 was already pulsed by LCD reset */
-        .int_gpio_num = GPIO_NUM_NC, /* Timer polling avoids TT21100 level-INT latch */
+        .rst_gpio_num = GPIO_NUM_NC, /* Shared GPIO 48 is reset during LCD initialization */
+        .int_gpio_num = GPIO_NUM_NC, /* Use LVGL timer polling instead of GPIO 3 interrupt */
         .levels = {
             .reset     = 0,
             .interrupt = 0,
@@ -340,8 +339,8 @@ static esp_err_t touch_tt21100_try_attach(void)
 }
 
 /**
- * @brief Self-terminating background worker that hot-attaches TT21100 once I2C0
- *        stabilizes (e.g., right after I2S0 MCLK starts or Mute is released).
+ * @brief Background task that polls and attaches TT21100 once `I2C0` is ready,
+ *        then deletes itself.
  */
 static void tt21100_hot_attach_task(void *arg)
 {
@@ -349,7 +348,7 @@ static void tt21100_hot_attach_task(void *arg)
     while (s_touch_indev == NULL) {
         vTaskDelay(pdMS_TO_TICKS(BOX_TOUCH_HOTPLUG_POLL_MS));
         if (touch_tt21100_try_attach() == ESP_OK) {
-            ESP_LOGI(TAG, "TT21100 hot-attached to LVGL successfully.");
+            ESP_LOGI(TAG, "TT21100 hot-attached to LVGL.");
             break;
         }
     }
@@ -370,7 +369,7 @@ lv_display_t *s3box_display_init_with_i2c(i2c_master_bus_handle_t shared_i2c_bus
 
     ESP_ERROR_CHECK(backlight_pwm_init());
 
-    /* 1. Initialize SPI2 bus & ILI9342C LCD panel */
+    /* 1. Initialize SPI2 bus and ILI9342C LCD panel */
     const spi_bus_config_t buscfg = {
         .sclk_io_num     = BOX_LCD_PIN_SCLK,
         .mosi_io_num     = BOX_LCD_PIN_MOSI,
@@ -407,9 +406,8 @@ lv_display_t *s3box_display_init_with_i2c(i2c_master_bus_handle_t shared_i2c_bus
     ESP_ERROR_CHECK(esp_lcd_new_panel_ili9341(io_handle, &panel_config, &s_panel_handle));
 
     /*
-     * Pulse GPIO 48 (resets both ILI9342C and TT21100) and wait 150 ms + 140 ms
-     * (inside s_ili9342c_init_cmds) = 290 ms total so TT21100 finishes internal
-     * PSoC4 firmware boot & capacitive calibration before its first I2C access.
+     * Reset GPIO 48 (shared by ILI9342C and TT21100). The 150 ms delay plus 140 ms
+     * in `s_ili9342c_init_cmds` gives TT21100 290 ms to complete startup before I2C access.
      */
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel_handle));
     vTaskDelay(pdMS_TO_TICKS(150));
@@ -444,7 +442,7 @@ lv_display_t *s3box_display_init_with_i2c(i2c_master_bus_handle_t shared_i2c_bus
     s_lvgl_disp = lvgl_port_add_disp(&disp_cfg);
     assert(s_lvgl_disp != NULL);
 
-    /* 3. Adopt shared I2C0 bus or create a new I2C0 master bus */
+    /* 3. Use the provided I2C0 bus or create a new one */
     if (shared_i2c_bus != NULL) {
         s_i2c_bus = shared_i2c_bus;
     } else if (s_i2c_bus == NULL) {
@@ -462,9 +460,9 @@ lv_display_t *s3box_display_init_with_i2c(i2c_master_bus_handle_t shared_i2c_bus
         ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_bus_cfg, &s_i2c_bus));
     }
 
-    /* 4. Attach TT21100 now, or arm background hot-attach worker if not yet ready */
+    /* 4. Attach TT21100 immediately, or start background polling if not ready */
     if (touch_tt21100_try_attach() != ESP_OK) {
-        ESP_LOGW(TAG, "TT21100 (0x24) not ready at boot; armed background hot-attach task.");
+        ESP_LOGW(TAG, "TT21100 (0x24) not ready at boot; starting background attach task.");
         xTaskCreate(tt21100_hot_attach_task, "tt21100_attach", 4096, NULL, 4, NULL);
     }
 
@@ -510,10 +508,10 @@ esp_err_t s3box_display_set_upside_down(bool upside_down)
         s_upside_down = upside_down;
 
         /*
-         * Normal (0 deg)  : LCD mirror_x = true,  mirror_y = true  (MADCTL = 0xC8)
-         *                   TP  mirror_x = true,  mirror_y = false
-         * Upside-down 180 : LCD mirror_x = false, mirror_y = false (MADCTL = 0x08)
-         *                   TP  mirror_x = false, mirror_y = true
+         * 0 deg (normal)        : LCD mirror_x = true,  mirror_y = true  (MADCTL = 0xC8)
+         *                         TP  mirror_x = true,  mirror_y = false
+         * 180 deg (upside-down) : LCD mirror_x = false, mirror_y = false (MADCTL = 0x08)
+         *                         TP  mirror_x = false, mirror_y = true
          */
         esp_err_t err = esp_lcd_panel_mirror(s_panel_handle, !upside_down, !upside_down);
         if (err != ESP_OK) {
@@ -526,7 +524,7 @@ esp_err_t s3box_display_set_upside_down(bool upside_down)
             esp_lcd_touch_set_mirror_y(s_tp_handle, upside_down);
         }
 
-        /* Invalidate active screen so LVGL flushes a full frame in the new scan order */
+        /* Mark active screen dirty so LVGL flushes a full frame */
         lv_obj_t *scr = lv_display_get_screen_active(s_lvgl_disp);
         if (scr != NULL) {
             lv_obj_invalidate(scr);
@@ -535,8 +533,8 @@ esp_err_t s3box_display_set_upside_down(bool upside_down)
         lvgl_port_unlock();
     }
 
-    ESP_LOGI(TAG, "Display & touch orientation switched to %s",
-             upside_down ? "180 deg (upside-down)" : "0 deg (normal)");
+    ESP_LOGI(TAG, "Display and touch orientation set to %s",
+             upside_down ? "180 deg" : "0 deg");
     return ESP_OK;
 }
 
