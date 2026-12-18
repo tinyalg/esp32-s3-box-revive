@@ -1,8 +1,11 @@
 dependencies:
   idf: ">=5.3"
-  s3box_display:
+  tinyalg/s3box_display:
+    version: "^0.1.0"
     override_path: "../../../components/s3box_display"
-  s3box_audio:
+  tinyalg/s3box_audio:
+    version: "^0.1.0"
     override_path: "../../../components/s3box_audio"
-  s3box_imu:
+  tinyalg/s3box_imu:
+    version: "^0.1.0"
     override_path: "../../../components/s3box_imu"

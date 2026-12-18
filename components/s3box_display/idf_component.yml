@@ -1,6 +1,12 @@
 version: "0.1.0"
-description: "Standalone display driver for the original ESP32-S3-BOX"
+description: "LCD (ILI9342C), touch & Home button (TT21100), and PWM backlight driver for the original ESP32-S3-BOX (ESP-IDF v5 + LVGL 9)"
 license: "Apache-2.0"
+targets:
+  - esp32s3
+url: "https://github.com/tinyalg/esp32-s3-box-revive"
+repository: "https://github.com/tinyalg/esp32-s3-box-revive.git"
+examples:
+  - path: ../../examples/demo
 dependencies:
   idf: ">=5.2"
   espressif/esp_lcd_ili9341: "^2.0.0"
