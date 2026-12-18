@@ -1,9 +1,9 @@
 # esp32-s3-box-revive
 
-Clean, modular, patch-free **ESP-IDF v5.x + LVGL 9** components for the **original Espressif ESP32-S3-BOX** — built as a modern replacement for the deprecated official `espressif/esp-box` BSP.
+Modular **ESP-IDF v5.x + LVGL 9** components for the **original Espressif ESP32-S3-BOX** — built as an alternative to the deprecated official `espressif/esp-box` BSP.
 
 > **Target Hardware:** Original **ESP32-S3-BOX** (16 MB QIO Flash / 8 MB OPI PSRAM, `ILI9342C` LCD, `TT21100` touch, `ES8311` + `ES7210` audio, `ICM-42607-P` IMU).
-> *Not directly compatible with `ESP32-S3-BOX-Lite` or `ESP32-S3-BOX-3` without pin/polarity adjustments (see [Hardware Quirks](#verified-hardware-quirks--findings)).*
+> *Not directly compatible with `ESP32-S3-BOX-Lite` or `ESP32-S3-BOX-3` without pin/polarity adjustments (see [Hardware Notes](#hardware-notes)).*
 
 ## Why This Exists
 
@@ -39,9 +39,27 @@ esp32-s3-box-revive/
 
 ## Quick Start: Using in Your Own Project
 
-### 1. Add Only the Components You Need (`main/idf_component.yml`)
+### 1. Add the Components You Need
 
-Because each component lives in its own subdirectory, you can import any subset via ESP-IDF Component Manager (`git` + `path`):
+From **ESP Component Registry** (recommended):
+
+```bash
+idf.py add-dependency "tinyalg/s3box_display^0.1.0"
+# Optional: audio (ES8311 + ES7210) and 6-axis IMU (ICM-42607-P)
+idf.py add-dependency "tinyalg/s3box_audio^0.1.0"
+idf.py add-dependency "tinyalg/s3box_imu^0.1.0"
+```
+
+Or create a standalone project directly from the bundled full-hardware demo:
+
+```bash
+idf.py create-project-from-example "tinyalg/s3box_display^0.1.0:demo"
+```
+
+<details>
+<summary>Alternative: Track the latest unreleased <code>main</code> branch via Git</summary>
+
+Add the desired subset directly to your project's `main/idf_component.yml`:
 
 ```yaml
 dependencies:
@@ -50,18 +68,16 @@ dependencies:
     git: "https://github.com/tinyalg/esp32-s3-box-revive.git"
     path: "components/s3box_display"
     version: "main"
-  # Optional: add audio (ES8311 + ES7210)
   s3box_audio:
-    git: "https://github.com/tinalg/esp32-s3-box-revive.git"
+    git: "https://github.com/tinyalg/esp32-s3-box-revive.git"
     path: "components/s3box_audio"
     version: "main"
-  # Optional: add 6-axis IMU (ICM-42607-P)
   s3box_imu:
     git: "https://github.com/tinyalg/esp32-s3-box-revive.git"
     path: "components/s3box_imu"
     version: "main"
 ```
-
+</details>
 ### 2. Board Configuration (`sdkconfig.defaults`)
 
 Ensure your project enables the original ESP32-S3-BOX's 16 MB QIO Flash and 8 MB Octal PSRAM:
@@ -149,24 +165,24 @@ idf.py -p <SERIAL_PORT> flash monitor
 
 ---
 
-## Verified Hardware Quirks & Findings
+## Hardware Notes
 
-Documented from real-hardware bring-up on the original ESP32-S3-BOX so you don't hit the same traps:
+Key hardware behaviors on the original ESP32-S3-BOX:
 
 1. **Reset Pin (`GPIO 48`) Polarity — Original BOX vs. BOX-3:**
-   `ESP32-S3-BOX-3` added an external inverter MOSFET on `GPIO 48` (Active-HIGH reset). On the **original ESP32-S3-BOX**, `GPIO 48` is a **standard Active-LOW reset** (runs when `HIGH`). Enabling `reset_active_high = 1` holds the LCD permanently in reset and produces a solid white screen.
+   `ESP32-S3-BOX-3` adds an external inverter MOSFET on `GPIO 48` (Active-HIGH reset). On the **original ESP32-S3-BOX**, `GPIO 48` uses a **standard Active-LOW reset** (runs when `HIGH`). Setting `reset_active_high = 1` holds the LCD in reset and results in a white screen.
 2. **Custom `ILI9342C` Init Sequence & Color Inversion:**
-   The original panel is a native 320×240 landscape `ILI9342C`. Using `esp_lcd_new_panel_st7789` or default portrait `esp_lcd_ili9341` init leaves the charge pump off (solid white screen). Passing the `ILI9342C` vendor table (`0xC8: FF 93 42` unlock, power/VCOM, 240 gate lines) via `ili9341_vendor_config_t` with `esp_lcd_panel_invert_color(panel, false)` produces accurate colors.
+   The original panel is a 320×240 landscape `ILI9342C`. Default `st7789` or portrait `esp_lcd_ili9341` initialization sequences leave the charge pump disabled. Passing the `ILI9342C` vendor table (`0xC8: FF 93 42` unlock, power/VCOM, 240 gate lines) via `ili9341_vendor_config_t` with `esp_lcd_panel_invert_color(panel, false)` configures the panel properly.
 3. **Shared Reset (`GPIO 48`) Between LCD and `TT21100`:**
-   `esp_lcd_panel_reset()` resets both chips simultaneously. `TT21100` is configured with `rst_gpio_num = GPIO_NUM_NC` so touch init never wipes the LCD.
+   `esp_lcd_panel_reset()` resets both chips simultaneously. `TT21100` is configured with `rst_gpio_num = GPIO_NUM_NC` so touch initialization does not reset the LCD.
 4. **Original BOX `GPIO 45` vs. `GPIO 47`:**
-   Unlike `BOX-3` (which swapped these two pins), the original `ESP32-S3-BOX` routes **LCD Backlight to `GPIO 45`** and **I2S `LRCK` to `GPIO 47`**.
+   Unlike `BOX-3` (which swaps these two pins), the original `ESP32-S3-BOX` routes **LCD Backlight to `GPIO 45`** and **I2S `LRCK` to `GPIO 47`**.
 5. **Red Circle Capacitive Home Button:**
-   The red circle printed below the screen is wired to `TT21100` capacitive Button Channel 0 (`report_id = 0x03`). `s3box_display` reads the cached button state inside an LVGL timer (`esp_lcd_touch_get_button_state`) so it never steals I2C packets from `esp_lvgl_port`.
+   The red circle below the screen connects to `TT21100` capacitive Button Channel 0 (`report_id = 0x03`). `s3box_display` reads the cached button state inside an LVGL timer (`esp_lcd_touch_get_button_state`) to avoid issuing duplicate I2C reads alongside `esp_lvgl_port`.
 6. **Top Physical "Mute" Button Cuts `ES7210` Mic Power Only:**
-   The top Mute button + red LED is a **microphone privacy switch** (`GPIO 1 == LOW`), physically cutting `ES7210` power (`MUTE_PWR`) and `GPIO 16` (`MUTE_DATA`) while leaving the `ES8311` speaker active (use `s3box_audio_set_follow_hw_mute(true)` if you also want to mute the speaker). Because `ES7210` loses all register state while unpowered, `s3box_audio` defers I2C setup if booted muted and automatically restores `ES7210` registers + flushes the 80 ms bias pop whenever Mute is released.
+   The top Mute button + red LED is a **microphone privacy switch** (`GPIO 1 == LOW`) that cuts `ES7210` power (`MUTE_PWR`) and `GPIO 16` (`MUTE_DATA`) while leaving the `ES8311` speaker active (use `s3box_audio_set_follow_hw_mute(true)` to mute the speaker as well). Because `ES7210` loses register state while unpowered, `s3box_audio` defers I2C setup if booted muted and restores `ES7210` registers + discards 80 ms of settling samples when unmuted.
 7. **`ICM-42607-P` Register Map:**
-   `ICM-42607-P` (`WHO_AM_I = 0x60`) uses `PWR_MGMT0 = 0x1F` and `TEMP_DATA1 = 0x09` — completely different Bank-0 register addresses from `ICM-42688-P` (`0x4E` / `0x1D`). Its `INT1`/`INT2` pins are not routed to ESP32-S3 GPIOs on the BOX PCB.
+   `ICM-42607-P` (`WHO_AM_I = 0x60`) uses `PWR_MGMT0 = 0x1F` and `TEMP_DATA1 = 0x09`, which differ from `ICM-42688-P` (`0x4E` / `0x1D`). Its `INT1`/`INT2` pins are not connected to ESP32-S3 GPIOs on the BOX PCB.
 
 ---
 
