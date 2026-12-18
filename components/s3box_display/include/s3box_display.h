@@ -5,13 +5,11 @@
 
 /**
  * @file s3box_display.h
- * @brief Standalone LCD, Capacitive Touch, Capacitive Home Button, and PWM Backlight
- *        driver for the original Espressif ESP32-S3-BOX (ILI9342C + TT21100)
- *        on ESP-IDF v5.x + LVGL 9.
+ * @brief LCD, capacitive touch, Home button, and PWM backlight driver for the
+ *        original Espressif ESP32-S3-BOX (ILI9342C + TT21100) on ESP-IDF v5.x and LVGL 9.
  *
- * Designed as a clean, patch-free replacement for the deprecated `espressif/esp-box` BSP.
- * It initializes only the display/input subsystem (SPI LCD, I2C touch + home key, LEDC
- * backlight, and `esp_lvgl_port`) using the modern `driver/i2c_master.h` API.
+ * Provides a standalone display and input component as an alternative to the
+ * deprecated `espressif/esp-box` BSP, using `driver/i2c_master.h` and `esp_lvgl_port`.
  */
 
 #pragma once
@@ -33,99 +31,110 @@ extern "C" {
 #define S3BOX_LCD_V_RES  240
 
 /**
- * @brief Callback signature for the red circle capacitive Home button below the screen.
+ * @brief Callback type for the capacitive Home button below the display.
  *
- * @note Invoked from an LVGL timer inside the `esp_lvgl_port` task (the LVGL lock is
- *       already held). You may call `lv_*` functions directly without `lvgl_port_lock()`.
+ * @note Runs from an LVGL timer inside the `esp_lvgl_port` task while the LVGL
+ *       lock is held. You can call `lv_*` functions directly without calling
+ *       `lvgl_port_lock()`.
  *
- * @param[in] pressed  `true` when touched/pressed, `false` when released.
- * @param[in] user_ctx Opaque user pointer passed to `s3box_display_register_home_button_cb()`.
+ * @param[in] pressed  `true` when pressed, `false` when released.
+ * @param[in] user_ctx User context pointer passed to `s3box_display_register_home_button_cb()`.
  */
 typedef void (*s3box_home_btn_cb_t)(bool pressed, void *user_ctx);
 
 /**
- * @brief Initialize the ESP32-S3-BOX LCD panel, TT21100 touch + home button controller,
- *        LEDC PWM backlight, and the `esp_lvgl_port` background task.
+ * @brief Initializes the LCD panel, TT21100 touch and Home button controller,
+ *        LEDC PWM backlight, and `esp_lvgl_port` task.
  *
- * @note The backlight starts at 0% brightness to avoid boot flashes. Call
- *       `s3box_display_set_brightness()` after building your initial LVGL UI.
+ * @note The backlight starts at 0% brightness to prevent boot artifacts. Call
+ *       `s3box_display_set_brightness()` after creating the initial LVGL UI.
  *
  * @return Pointer to the registered LVGL `lv_display_t` instance.
  */
 lv_display_t *s3box_display_init(void);
 
 /**
- * @brief Same as `s3box_display_init()`, but optionally reuses an existing `I2C0` master
- *        bus handle (e.g., from `s3box_audio_get_i2c_bus()` when audio is initialized first).
+ * @brief Initializes the display subsystem using an existing `I2C0` master bus handle.
  *
- * @note If `TT21100` (`0x24`) does not ACK immediately at boot, a self-terminating
- *       background task automatically probes `0x24` every 250 ms and hot-attaches touch
- *       and the capacitive Home button to LVGL as soon as the controller responds.
+ * @note If `TT21100` (`0x24`) does not acknowledge during boot, a background task
+ *       polls `0x24` every 250 ms, attaches touch and Home button input to LVGL once
+ *       the controller responds, and then exits.
  *
- * @param[in] shared_i2c_bus Existing `i2c_master_bus_handle_t` for I2C0, or NULL to create one.
+ * @param[in] shared_i2c_bus Existing `i2c_master_bus_handle_t` for `I2C0`, or `NULL`
+ *                           to create a new bus internally.
  * @return Pointer to the registered LVGL `lv_display_t` instance.
  */
 lv_display_t *s3box_display_init_with_i2c(i2c_master_bus_handle_t shared_i2c_bus);
 
 /**
- * @brief Set the LCD backlight brightness level using LEDC PWM.
+ * @brief Sets the LCD backlight brightness level via LEDC PWM.
  *
- * @param[in] brightness_percent Brightness from 0 (off) to 100 (maximum).
- * @return ESP_OK on success, or an ESP-IDF LEDC error code.
+ * @param[in] brightness_percent Brightness percentage from 0 (off) to 100 (maximum).
+ * @return `ESP_OK` on success, or an ESP-IDF LEDC error code.
  */
 esp_err_t s3box_display_set_brightness(uint8_t brightness_percent);
 
 /**
- * @brief Convenience wrapper to turn the LCD backlight fully on (100%) or off (0%).
+ * @brief Turns the LCD backlight on (100%) or off (0%).
+ *
+ * @param[in] on `true` for 100% brightness, `false` for 0%.
+ * @return `ESP_OK` on success, or an ESP-IDF LEDC error code.
  */
 esp_err_t s3box_display_set_backlight(bool on);
 
 /**
- * @brief Dynamically flip both the ILI9342C LCD hardware scan direction (`MADCTL`)
- *        and TT21100 touch coordinates by 180 degrees (zero CPU rotation overhead).
+ * @brief Rotates the display and touch coordinates by 180 degrees in hardware.
  *
- * @param[in] upside_down `false` for normal 0-degree landscape orientation,
+ * Updates the ILI9342C scan direction (`MADCTL`) and TT21100 axis mirroring without
+ * software frame-buffer rotation.
+ *
+ * @param[in] upside_down `false` for 0-degree landscape orientation,
  *                        `true` for 180-degree inverted landscape orientation.
- * @return ESP_OK on success, or an ESP-IDF error code.
+ * @return `ESP_OK` on success, or an ESP-IDF error code.
  */
 esp_err_t s3box_display_set_upside_down(bool upside_down);
 
 /**
- * @brief Return `true` if the display is currently rotated 180 degrees (upside-down).
+ * @brief Checks whether the display is rotated 180 degrees.
+ *
+ * @return `true` if rotated 180 degrees, `false` otherwise.
  */
 bool s3box_display_is_upside_down(void);
 
 /**
- * @brief Register an event callback for the red circle capacitive Home button.
+ * @brief Registers a callback for the capacitive Home button below the screen.
  *
- * On the original ESP32-S3-BOX, the red circle printed on the front bezel below
- * the LCD is connected to Button Channel 0 of the TT21100 touch controller.
+ * On the original ESP32-S3-BOX, the red circle on the front bezel connects to
+ * button channel 0 of the TT21100 touch controller.
  *
- * @param[in] cb       Callback invoked on press/release edges (pass NULL to unregister).
- * @param[in] user_ctx Optional user context pointer forwarded to `cb`.
+ * @param[in] cb       Callback invoked on press and release transitions, or `NULL` to clear.
+ * @param[in] user_ctx Optional user context pointer passed to `cb`.
  */
 void s3box_display_register_home_button_cb(s3box_home_btn_cb_t cb, void *user_ctx);
 
 /**
- * @brief Poll the latest cached state of the red circle capacitive Home button.
+ * @brief Gets the cached state of the capacitive Home button.
  *
- * @return `true` if currently pressed, `false` otherwise.
+ * @return `true` if pressed, `false` otherwise.
  */
 bool s3box_display_is_home_button_pressed(void);
 
 /**
- * @brief Retrieve the LVGL touch input device handle (`TT21100`),
- *        or NULL if touch has not been initialized / hot-attached yet.
+ * @brief Gets the LVGL touch input device handle (`TT21100`).
+ *
+ * @return Pointer to `lv_indev_t`, or `NULL` if touch is not attached yet.
  */
 lv_indev_t *s3box_display_get_touch_indev(void);
 
 /**
- * @brief Retrieve the initialized `i2c_master_bus_handle_t` for I2C0 (SDA=GPIO8, SCL=GPIO18).
+ * @brief Gets the `i2c_master_bus_handle_t` for `I2C0` (`SDA=GPIO8`, `SCL=GPIO18`).
  *
- * Shared across TT21100 (0x24), ES8311 Audio DAC (0x18), ES7210 Audio ADC (0x40), and IMU.
- * Useful for attaching extra I2C0 peripherals (such as the onboard IMU) when `s3box_display`
- * created the bus. (When using `s3box_audio`, prefer calling `s3box_audio_init(NULL)` first
- * and passing `s3box_audio_get_i2c_bus()` into `s3box_display_init_with_i2c()`.)
+ * `I2C0` is shared by TT21100 (`0x24`), ES8311 (`0x18`), ES7210 (`0x40`), and the
+ * onboard IMU (`0x68`). When using both `s3box_audio` and `s3box_display`, initialize
+ * `s3box_audio_init(NULL)` first and pass `s3box_audio_get_i2c_bus()` to
+ * `s3box_display_init_with_i2c()`.
+ *
+ * @return Initialized `i2c_master_bus_handle_t`, or `NULL` if uninitialized.
  */
 i2c_master_bus_handle_t s3box_display_get_i2c_bus(void);
 
